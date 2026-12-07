@@ -477,12 +477,26 @@ export async function getDevPilotDiff(
   }
   const raw = (await res.json()) as Record<string, unknown>;
   const changes = Array.isArray(raw.changes) ? (raw.changes as DevPilotCodeChange[]) : [];
+  const unifiedDiff = typeof raw.unified_diff === "string" ? raw.unified_diff : "";
+  const diffLines = unifiedDiff ? unifiedDiff.split("\n") : [];
+  const computedAdditions = diffLines.filter((l) => l.startsWith("+") && !l.startsWith("+++")).length;
+  const computedDeletions = diffLines.filter((l) => l.startsWith("-") && !l.startsWith("---")).length;
   return {
     task_id: String(raw.task_id || ""),
     total_files_changed: typeof raw.total_files_changed === "number" ? raw.total_files_changed : changes.length,
-    additions: typeof raw.additions === "number" ? raw.additions : 0,
-    deletions: typeof raw.deletions === "number" ? raw.deletions : 0,
-    unified_diff: typeof raw.unified_diff === "string" ? raw.unified_diff : "",
+    additions:
+      typeof raw.additions === "number"
+        ? raw.additions
+        : typeof raw.total_additions === "number"
+        ? raw.total_additions
+        : computedAdditions,
+    deletions:
+      typeof raw.deletions === "number"
+        ? raw.deletions
+        : typeof raw.total_deletions === "number"
+        ? raw.total_deletions
+        : computedDeletions,
+    unified_diff: unifiedDiff,
     changes,
     provider_used: typeof raw.provider_used === "string" ? raw.provider_used : null,
     model_used: typeof raw.model_used === "string" ? raw.model_used : null,

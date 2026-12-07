@@ -1,5 +1,6 @@
 from fastapi import APIRouter
 
+from app.api.v1.agents import agents_router
 from app.api.v1.auth import auth_router
 from app.api.v1.dashboard import dashboard_router
 from app.api.v1.devmemory import devmemory_router
@@ -12,8 +13,10 @@ from app.api.v1.impact import impact_router, risk_router
 from app.api.v1.indexing import indexing_router
 from app.api.v1.secureflow import secureflow_router
 from app.api.v1.semantic import semantic_router
+from app.api.v1.settings_api import settings_router
 from app.api.v1.testpilot import testpilot_router
 from app.api.v1.tickets import tickets_router
+from app.api.v1.settings_api import settings_router
 
 api_router = APIRouter()
 api_router.include_router(health_router)
@@ -32,3 +35,5 @@ api_router.include_router(flowforge_router)
 api_router.include_router(devmemory_router)
 api_router.include_router(dashboard_router)
 api_router.include_router(tickets_router)
+api_router.include_router(agents_router)
+api_router.include_router(settings_router)

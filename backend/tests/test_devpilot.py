@@ -100,7 +100,7 @@ async def test_llm_provider_fallback(mock_llm_manager: LLMProviderManager) -> No
 
     fallback_res = await manager.execute_with_fallback("Generate code")
     assert fallback_res.is_fallback is True
-    assert fallback_res.provider_name in ("gemini", "mistral", "mock")
+    assert fallback_res.provider_name in ("gemini", "mistral", "local_qwen", "mock")
 
 
 # =============================================================================

@@ -553,3 +553,49 @@ async def test_dashboard_overview_excludes_deactivated_repositories(
     assert res_reconnect["metrics"]["indexed_repositories"] == 1
     assert len(res_reconnect["repositories"]) == 2
 
+
+@pytest.mark.asyncio
+async def test_dashboard_disconnect_all_repositories_zeros_operational_metrics(
+    api_client: AsyncClient,
+    test_db_session: AsyncSession,
+    setup_dashboard_data: dict[str, Any],
+) -> None:
+    """When all repositories in a workspace are disconnected, operational metrics and agent mesh counts zero out cleanly."""
+    ws1 = setup_dashboard_data["ws1"]
+    repo1 = setup_dashboard_data["repo1"]
+    repo2 = setup_dashboard_data["repo2"]
+    u_owner = setup_dashboard_data["u_owner"]
+
+    app.dependency_overrides[get_current_user] = lambda: u_owner
+
+    # Disconnect all repositories in ws1
+    repo1.is_active = False
+    repo2.is_active = False
+    await test_db_session.commit()
+
+    resp = await api_client.get(f"/api/v1/dashboard/overview?workspace_id={ws1.id}")
+    assert resp.status_code == 200
+    data = resp.json()
+
+    assert data["metrics"]["connected_repositories"] == 0
+    assert data["metrics"]["indexed_repositories"] == 0
+    assert data["metrics"]["open_security_findings"] == 0
+    assert data["metrics"]["impact_assessments"] == 0
+    assert data["security"]["scans_count"] == 0
+    assert data["repositories"] == []
+
+    # Repo-scoped agents should have 0 active/completed/failed executions when 0 repos are connected
+    agents_by_id = {a["agent_id"]: a for a in data["agents"]}
+    for repo_agent in ("devpilot", "impactmind", "testpilot", "secureflow"):
+        assert agents_by_id[repo_agent]["active_executions"] == 0
+        assert agents_by_id[repo_agent]["completed_executions"] == 0
+        assert agents_by_id[repo_agent]["failed_executions"] == 0
+        assert agents_by_id[repo_agent]["status"] == "IDLE"
+
+    # Historical tasks remain visible in task queue tagged as (Disconnected)
+    assert any(
+        t["repository_name"] and "(Disconnected)" in t["repository_name"]
+        for t in data["tasks"]
+    )
+
+

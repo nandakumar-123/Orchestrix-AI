@@ -139,7 +139,7 @@ class SecureFlowScan(Base):
     )
     workspace_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
         nullable=False,
     )
     repository_id: Mapped[uuid.UUID] = mapped_column(
@@ -221,7 +221,7 @@ class SecureFlowScan(Base):
         foreign_keys="SecureFlowFinding.scan_id",
         back_populates="scan",
         order_by="SecureFlowFinding.created_at.desc()",
-        passive_deletes=True,
+        passive_deletes="all",
         overlaps="scan,workspace,repository",
         lazy="selectin",
     )
@@ -229,7 +229,7 @@ class SecureFlowScan(Base):
         "SecureFlowScanEvent",
         back_populates="scan",
         order_by="SecureFlowScanEvent.created_at.asc()",
-        passive_deletes=True,
+        passive_deletes="all",
         lazy="selectin",
     )
 
@@ -249,7 +249,7 @@ class SecureFlowFinding(Base):
             ["repository_id", "workspace_id"],
             ["repositories.id", "repositories.workspace_id"],
             name="fk_secureflow_findings_repo_workspace",
-            ondelete="CASCADE",
+            ondelete="RESTRICT",
         ),
         ForeignKeyConstraint(
             ["scan_id", "repository_id", "workspace_id"],
@@ -317,7 +317,7 @@ class SecureFlowFinding(Base):
     )
     workspace_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
         nullable=False,
     )
     repository_id: Mapped[uuid.UUID] = mapped_column(

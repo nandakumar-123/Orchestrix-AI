@@ -341,6 +341,22 @@ class DevPilotOrchestrator:
         if not generation_result:
             raise ValueError("No code generation result found for task")
 
+        # 0. Reject validation if no code modifications were generated
+        if generation_result.total_files_changed == 0:
+            task.status = "FAILED"
+            task.error_message = "No code modifications were generated (0 files changed)."
+            db.add(
+                DevPilotEvent(
+                    task_id=task.id,
+                    workspace_id=workspace_id,
+                    event_type="TASK_FAILED",
+                    message="Validation failed: No code modifications were generated (0 files changed).",
+                )
+            )
+            await db.commit()
+            await db.refresh(task)
+            return task
+
         # 1. Syntax & AST Validation
         syntax_run = await self.validation_coordinator.run_syntax_validation(
             db=db,
@@ -356,16 +372,18 @@ class DevPilotOrchestrator:
         )
 
         # 3. Controlled Regression Tests (if approved)
+        test_run = None
         if run_approved:
-            await self.validation_coordinator.execute_controlled_tests(
+            test_run = await self.validation_coordinator.execute_controlled_tests(
                 db=db,
                 task=task,
                 run_approved=run_approved,
                 test_command=test_command,
             )
 
-        # Mark COMPLETED if syntax validation passed
-        if syntax_run.status == "PASSED":
+        # Mark COMPLETED only if syntax validation passed AND controlled tests did not fail
+        tests_ok = test_run is None or test_run.status in ("PASSED", "SKIPPED")
+        if syntax_run.status == "PASSED" and tests_ok:
             task.status = "COMPLETED"
             task.completed_at = utc_now()
             db.add(
@@ -377,14 +395,19 @@ class DevPilotOrchestrator:
                 )
             )
         else:
+            failure_reason = (
+                syntax_run.stderr
+                if syntax_run.status != "PASSED"
+                else (test_run.stderr if test_run else "Controlled test execution failed")
+            )
             task.status = "FAILED"
-            task.error_message = syntax_run.stderr
+            task.error_message = failure_reason
             db.add(
                 DevPilotEvent(
                     task_id=task.id,
                     workspace_id=workspace_id,
                     event_type="TASK_FAILED",
-                    message=f"Validation failed: {syntax_run.stderr}",
+                    message=f"Validation failed: {failure_reason or 'Check validation logs'}",
                 )
             )
 

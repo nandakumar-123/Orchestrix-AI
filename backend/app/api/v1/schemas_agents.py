@@ -405,3 +405,58 @@ class RemediationTaskResponse(BaseModel):
     task_status: str
     requires_plan_approval: bool = True
     requires_code_approval: bool = True
+
+
+# =============================================================================
+# Agent Mesh Schemas
+# =============================================================================
+
+
+class AgentStatusEnum(enum.StrEnum):
+    RUNNING = "RUNNING"
+    AVAILABLE = "AVAILABLE"
+    IDLE = "IDLE"
+    ERROR = "ERROR"
+
+
+class AgentExecutionSummary(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    title: str
+    status: str
+    created_at: datetime | None = None
+    completed_at: datetime | None = None
+    details: str | None = None
+
+
+class AgentMeshItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    name: str
+    role: str
+    purpose: str
+    icon_name: str
+    route: str
+    status: AgentStatusEnum
+    active_executions: int = 0
+    completed_executions: int = 0
+    failed_executions: int = 0
+    total_executions: int = 0
+    last_execution_time: datetime | None = None
+    current_task: str | None = None
+    capabilities: list[str] = Field(default_factory=list)
+    metrics: dict[str, Any] = Field(default_factory=dict)
+    recent_history: list[AgentExecutionSummary] = Field(default_factory=list)
+
+
+class AgentMeshResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    workspace_id: uuid.UUID
+    repository_id: uuid.UUID | None = None
+    total_agents: int = 6
+    online_agents: int = 0
+    running_agents: int = 0
+    idle_agents: int = 0
+    total_tasks_executed: int = 0
+    agents: list[AgentMeshItem] = Field(default_factory=list)
+

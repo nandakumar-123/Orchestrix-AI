@@ -100,27 +100,32 @@ export default function DevPilotPage() {
   const [activeTab, setActiveTab] = React.useState<"plan" | "diff" | "review" | "validation">("plan");
 
   const selectTask = React.useCallback(
-    async (task: DevPilotTaskDetail, repoId: string = selectedRepoId, wsId?: string) => {
+    async (task: DevPilotTaskDetail, repoId?: string, wsId?: string) => {
       setLoadingTask(true);
       setErrorMessage(null);
-      const effectiveWsId = wsId || selectedWorkspaceId;
+      const effectiveRepoId = repoId || task.repository_id || selectedRepoId;
+      const effectiveWsId = wsId || task.workspace_id || selectedWorkspaceId;
+      if (!effectiveRepoId) {
+        setLoadingTask(false);
+        return;
+      }
       try {
-        const detail = await getDevPilotTask(repoId, task.id, effectiveWsId);
+        const detail = await getDevPilotTask(effectiveRepoId, task.id, effectiveWsId);
         setActiveTask(detail);
 
         if (detail.latest_plan) {
           setPlan(detail.latest_plan);
         } else {
-          getDevPilotPlan(repoId, task.id, effectiveWsId)
+          getDevPilotPlan(effectiveRepoId, task.id, effectiveWsId)
             .then(setPlan)
             .catch(() => setPlan(null));
         }
 
-        getDevPilotDiff(repoId, task.id, effectiveWsId)
+        getDevPilotDiff(effectiveRepoId, task.id, effectiveWsId)
           .then(setDiff)
           .catch(() => setDiff(null));
 
-        getDevPilotReview(repoId, task.id, effectiveWsId)
+        getDevPilotReview(effectiveRepoId, task.id, effectiveWsId)
           .then(setReview)
           .catch(() => setReview(null));
 
@@ -147,13 +152,13 @@ export default function DevPilotPage() {
   );
 
   const refreshTasks = React.useCallback(
-    async (repoId: string, wsId?: string) => {
+    async (repoId: string, wsId?: string, autoSelectFirst: boolean = false) => {
       if (!repoId) return;
       const effectiveWsId = wsId || selectedWorkspaceId;
       try {
         const res = await listDevPilotTasks(repoId, { limit: 20, workspaceId: effectiveWsId });
         setTaskList(res.tasks);
-        if (res.tasks.length > 0 && !activeTask) {
+        if (res.tasks.length > 0 && (autoSelectFirst || !activeTask || activeTask.repository_id !== repoId)) {
           selectTask(res.tasks[0], repoId, effectiveWsId);
         }
       } catch (err: unknown) {
@@ -165,32 +170,40 @@ export default function DevPilotPage() {
     [activeTask, selectTask, selectedWorkspaceId]
   );
 
-  // Load repositories and initial workspace
+  // Load repositories and initial workspace once on mount
   React.useEffect(() => {
+    let ignore = false;
     async function init() {
       try {
         const u = await fetchCurrentUser();
+        if (ignore) return;
         if (u && u.workspaces && u.workspaces.length > 0) {
           const wsId = u.workspaces[0].workspace_id;
           setSelectedWorkspaceId(wsId);
           const repos = await fetchWorkspaceRepositories(wsId);
+          if (ignore) return;
           setRepositories(repos);
           if (repos.length > 0) {
             const firstRepo = repos[0];
             setSelectedRepoId(firstRepo.id);
             const repoWsId = firstRepo.workspace_id || wsId;
             setSelectedWorkspaceId(repoWsId);
-            refreshTasks(firstRepo.id, repoWsId);
+            refreshTasks(firstRepo.id, repoWsId, true);
           }
         }
       } catch (err: unknown) {
+        if (ignore) return;
         const msg = normalizeApiError(err, "Failed to initialize DevPilot workspace");
         console.error("Failed to initialize DevPilot:", msg);
         setErrorMessage(msg);
       }
     }
     init();
-  }, [refreshTasks]);
+    return () => {
+      ignore = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleCreateTask = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -367,7 +380,13 @@ export default function DevPilotPage() {
                   setSelectedWorkspaceId(r.workspace_id);
                 }
                 setActiveTask(null);
-                refreshTasks(nextId, wsId);
+                setPlan(null);
+                setDiff(null);
+                setReview(null);
+                setValidation(null);
+                setTaskList([]);
+                setErrorMessage(null);
+                refreshTasks(nextId, wsId, true);
               }}
             >
               {repositories.length === 0 ? (
@@ -423,7 +442,7 @@ export default function DevPilotPage() {
                   Initiate DevPilot Task
                 </CardTitle>
                 <CardDescription>
-                  Autonomous task with Phase 8 AST, Phase 9 semantics, and Phase 10 Graph awareness.
+                  Autonomous task execution with deep semantic and graph awareness.
                 </CardDescription>
               </CardHeader>
               <CardContent>

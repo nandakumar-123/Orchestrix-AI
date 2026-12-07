@@ -43,6 +43,14 @@ class Settings(BaseSettings):
     MISTRAL_API_KEY: str = ""
     MISTRAL_MODEL: str = "mistral-large-latest"
     MISTRAL_API_BASE_URL: str = "https://api.mistral.ai/v1"
+    LOCAL_LLM_ENABLED: bool = True
+    LOCAL_LLM_MODEL_PATH: str = str(
+        Path(__file__).resolve().parents[2] / "models" / "qwen2.5-coder-0.5b-instruct-q4_k_m.gguf"
+    )
+    LOCAL_LLM_BIN_PATH: str = str(
+        Path(__file__).resolve().parents[2] / "models" / "llama-bin" / "llama-completion.exe"
+    )
+    LOCAL_LLM_CONTEXT_LENGTH: int = 4096
 
     # Cloud & Infrastructure (optional at initial foundation stage)
     GOOGLE_CLOUD_PROJECT_NAME: str = ""

@@ -199,7 +199,7 @@ async def list_impact_history(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     current_user: User = Depends(get_current_user),
-    _membership: WorkspaceMembership = Depends(require_workspace_membership(WorkspaceRole.MEMBER)),
+    _membership: WorkspaceMembership = Depends(require_workspace_membership(WorkspaceRole.VIEWER)),
     db: AsyncSession = Depends(get_db_session),
     engine: ImpactMindEngine = Depends(get_impact_engine),
 ) -> ImpactAssessmentListResponse:
@@ -234,7 +234,7 @@ async def get_impact_assessment(
     assessment_id: uuid.UUID,
     workspace_id: uuid.UUID = Query(..., description="Workspace tenant identifier"),
     current_user: User = Depends(get_current_user),
-    _membership: WorkspaceMembership = Depends(require_workspace_membership(WorkspaceRole.MEMBER)),
+    _membership: WorkspaceMembership = Depends(require_workspace_membership(WorkspaceRole.VIEWER)),
     db: AsyncSession = Depends(get_db_session),
     engine: ImpactMindEngine = Depends(get_impact_engine),
 ) -> ImpactAssessmentResponse:
@@ -267,7 +267,7 @@ async def get_test_recommendations(
     assessment_id: uuid.UUID,
     workspace_id: uuid.UUID = Query(..., description="Workspace tenant identifier"),
     current_user: User = Depends(get_current_user),
-    _membership: WorkspaceMembership = Depends(require_workspace_membership(WorkspaceRole.MEMBER)),
+    _membership: WorkspaceMembership = Depends(require_workspace_membership(WorkspaceRole.VIEWER)),
     db: AsyncSession = Depends(get_db_session),
     engine: ImpactMindEngine = Depends(get_impact_engine),
 ) -> list[TestRecommendationItem]:
@@ -394,7 +394,7 @@ async def get_test_execution_status(
     execution_id: uuid.UUID | None = Query(default=None),
     workspace_id: uuid.UUID = Query(..., description="Workspace tenant identifier"),
     current_user: User = Depends(get_current_user),
-    _membership: WorkspaceMembership = Depends(require_workspace_membership(WorkspaceRole.MEMBER)),
+    _membership: WorkspaceMembership = Depends(require_workspace_membership(WorkspaceRole.VIEWER)),
     db: AsyncSession = Depends(get_db_session),
     engine: ImpactMindEngine = Depends(get_impact_engine),
 ) -> TestExecutionRunItem:

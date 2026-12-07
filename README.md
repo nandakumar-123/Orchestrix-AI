@@ -2,146 +2,103 @@
 
 > Autonomous Multi-Agent Software Engineering Platform
 
-Orchestrix AI is an autonomous software engineering engine designed to automate requirement decomposition, architecture synthesis, multi-agent code generation, verification, and self-healing deployment lifecycles.
+Orchestrix AI is a full-stack multi-agent engineering platform built with **FastAPI**, **Next.js 16 (App Router)**, **PostgreSQL (Neon)**, and **Tree-sitter** repository intelligence. It connects GitHub repositories, indexes codebases, and coordinates six specialist AI engineering agents under human-in-the-loop approval gates.
 
 ---
 
-## Architecture Overview
+## Specialist Agents
 
-Orchestrix AI is structured as a clean, decoupled monorepo:
+| Agent | Role |
+|---|---|
+| **DevPilot** | Repository-aware planning, code generation, automated review, and sandboxed validation with human approval gates. |
+| **ImpactMind** | AST blast-radius analysis, breaking-change detection, and regression risk scoring. |
+| **TestPilot** | Framework detection, test suite generation, approval gating, and sandboxed test execution. |
+| **SecureFlow** | SAST, secret detection (with redaction), dependency auditing, and immutable audit-retained findings. |
+| **FlowForge** | Visual DAG workflow builder, orchestration engine, and execution audit logs. |
+| **DevMemory** | Persistent engineering memory, architectural decision records (ADRs), and semantic retrieval. |
 
-- **Frontend**: Next.js App Router, TypeScript, Tailwind CSS, shadcn/ui component primitives, and Lucide icons.
-- **Backend**: Python 3.11, FastAPI, Pydantic Settings, and managed exclusively with `uv`.
-- **Infrastructure**: Automated GitHub Actions CI pipeline, PowerShell & Bash automation scripts, and zero-secret exposure policies.
+---
+
+## Tech Stack
+
+- **Frontend**: Next.js 16, React, TypeScript, Tailwind CSS, Lucide Icons, Vitest + Testing Library.
+- **Backend**: Python 3.11+, FastAPI, SQLAlchemy (async), Alembic, Pydantic Settings, `uv`.
+- **Database & Intelligence**: PostgreSQL (with `pgvector` / Neon), Tree-sitter multi-language AST parsing, optional Neo4j & Redis.
+- **AI Providers**: Google Gemini, Mistral AI, and optional local offline GGUF fallback (`Qwen2.5-Coder-0.5B-Instruct` via `llama.cpp`).
+
+---
+
+## Project Structure
 
 ```text
-Orchestrix-AI/
-├── .github/workflows/ci.yml     # Automated CI pipeline (Backend & Frontend)
-├── backend/                     # FastAPI backend application
+Orchestrix AI/
+├── backend/
+│   ├── alembic/                 # Database migrations
 │   ├── app/
-│   │   ├── api/v1/              # Versioned API routes & schemas
-│   │   ├── core/                # Settings & configurations
-│   │   └── main.py              # Application entrypoint
-│   ├── tests/                   # Pytest test suite
-│   ├── pyproject.toml           # Authoritative dependency declarations
-│   ├── uv.lock                  # Pinned uv lockfile
-│   └── requirements.txt         # Compatibility requirements file
-├── frontend/                    # Next.js App Router application
+│   │   ├── api/v1/              # Versioned REST API routers & schemas
+│   │   ├── core/                # Configuration & security settings
+│   │   ├── db/                  # SQLAlchemy models & async session
+│   │   └── services/            # Agent engines (DevPilot, ImpactMind, TestPilot, SecureFlow, FlowForge, DevMemory)
+│   ├── tests/                   # Pytest unit, integration & security suites
+│   └── pyproject.toml
+├── frontend/
 │   ├── src/
-│   │   ├── app/                 # App Router pages and layout
-│   │   ├── components/ui/       # shadcn/ui components (Button, Card, Badge)
-│   │   ├── lib/                 # Utility helpers (cn)
-│   │   └── __tests__/           # Vitest and Testing Library unit tests
-│   ├── package.json             # NPM dependencies and scripts
-│   └── package-lock.json        # NPM lockfile
-├── docs/                        # Architecture and technical documentation
-├── scripts/                     # Automation scripts for setup, testing, and dev
-├── .env.example                 # Sanitized monorepo environment template
-└── .gitignore                   # Monorepo gitignore protecting secrets
+│   │   ├── app/                 # Next.js App Router pages
+│   │   ├── components/          # UI & dashboard components
+│   │   ├── lib/                 # Typed API clients
+│   │   └── __tests__/           # Vitest suites
+│   └── package.json
+├── .env.example                 # Sanitized environment template
+└── README.md
 ```
-
----
-
-## Prerequisites
-
-- **Python**: 3.11+
-- **uv**: Astral's `uv` package and project manager (`pip install uv` or `winget install astral-sh.uv`)
-- **Node.js**: v20 or v22
-- **npm**: v10+
 
 ---
 
 ## Quick Start
 
-### 1. Environment Setup
+### 1. Prerequisites
+- **Python 3.11+** and **`uv`** (`pip install uv`)
+- **Node.js 20+** and **npm 10+**
+- **PostgreSQL** (e.g. Neon)
 
-Copy `.env.example` to `.env` in the project root:
+### 2. Environment Configuration
+Copy `.env.example` to `.env` and fill in your credentials (Database URL, Google OAuth, GitHub OAuth, and AI provider keys):
 
 ```powershell
-Copy-Item .env.example .env
+copy .env.example .env
 ```
 
-### 2. Install Dependencies
-
-You can run the automated PowerShell setup script:
-
+### 3. Backend Setup & Migrations
 ```powershell
-.\scripts\setup.ps1
-```
-
-Or manually:
-
-```powershell
-# Backend
 cd backend
-uv python pin 3.11
-uv sync --all-extras
-cd ..
+uv sync
+.\.venv\Scripts\alembic.exe upgrade head
+.\.venv\Scripts\uvicorn.exe app.main:app --host 127.0.0.1 --port 8000 --reload
+```
 
-# Frontend
+### 4. Frontend Setup
+```powershell
 cd frontend
 npm install
-cd ..
+npm run dev
 ```
 
-### 3. Run Development Servers
-
-Run both servers with the dev runner script:
-
-```powershell
-.\scripts\run-dev.ps1
-```
-
-Or start them individually:
-
-- **Backend**:
-  ```powershell
-  cd backend
-  uv run uvicorn app.main:app --reload --port 8000
-  ```
-  Swagger Docs: [http://localhost:8000/docs](http://localhost:8000/docs)  
-  Health Check: [http://localhost:8000/api/v1/health](http://localhost:8000/api/v1/health)
-
-- **Frontend**:
-  ```powershell
-  cd frontend
-  npm run dev
-  ```
-  Web UI: [http://localhost:3000](http://localhost:3000)
+Open `http://localhost:3000` in your browser.
 
 ---
 
-## Testing & Quality Assurance
+## Running Tests
 
-Run the comprehensive monorepo test script:
-
+### Backend (`pytest`, `ruff`, `mypy`)
 ```powershell
-.\scripts\test-all.ps1
+backend\.venv\Scripts\python.exe -m pytest backend/tests/ -q
+backend\.venv\Scripts\ruff.exe check backend/app
+backend\.venv\Scripts\mypy.exe backend/app
 ```
 
-### Backend Checks
+### Frontend (`vitest`, `tsc`, `next build`)
 ```powershell
-cd backend
-uv run ruff check .          # Linting
-uv run ruff format --check . # Code formatting check
-uv run mypy app tests        # Static type checking
-uv run pytest                # Unit and endpoint tests
+npm --prefix frontend test -- --run --pool=vmThreads
+frontend\node_modules\.bin\tsc.cmd -p frontend\tsconfig.json --noEmit
+npm --prefix frontend run build
 ```
-
-### Frontend Checks
-```powershell
-cd frontend
-npm run lint                 # ESLint check
-npm run typecheck            # TypeScript compiler check
-npm run test                 # Vitest test suite
-npm run build                # Production build validation
-```
-
----
-
-## Security
-
-- Secrets, credentials, private `.pem` keys, and local environment files (`.env`) are strictly excluded via `.gitignore`.
-- All secret access is handled dynamically through Pydantic configuration schemas.
-- Do not commit private keys or API credentials.
-

@@ -27,12 +27,8 @@ from app.db.models.secureflow import (
     FindingStatus,
     SecureFlowFinding,
     SecureFlowScan,
-    SecureFlowScanStatus,
 )
-from app.db.models.testpilot import (
-    TestExecutionStatus,
-    TestPilotExecution,
-)
+from app.db.models.testpilot import TestPilotExecution
 from app.services.dashboard.schemas import (
     ActivityEventItem,
     AgentStatusSummary,
@@ -91,10 +87,16 @@ class DashboardService:
         repo_summaries: list[RepositorySummary] = []
         indexed_repo_count = 0
 
-        # Map all workspace repos (including historical) to name for task/activity display
-        all_repo_stmt = select(Repository.id, Repository.name).where(Repository.workspace_id == workspace_id)
+        # Map all workspace repos (including historical) to name, tagging disconnected repositories
+        all_repo_stmt = select(Repository.id, Repository.name, Repository.is_active).where(
+            Repository.workspace_id == workspace_id
+        )
         all_repo_res = await session.execute(all_repo_stmt)
-        repo_name_map: dict[uuid.UUID, str] = {row[0]: row[1] for row in all_repo_res.all()}
+        repo_name_map: dict[uuid.UUID, str] = {
+            row[0]: (row[1] if row[2] else f"{row[1]} (Disconnected)")
+            for row in all_repo_res.all()
+        }
+        active_repo_ids = [r.id for r in repos]
 
         for r in repos:
             # Latest indexing job for this repository
@@ -144,7 +146,11 @@ class DashboardService:
         draft_wf = sum(1 for w in workflows if w.status == WorkflowStatus.DRAFT)
 
         # Executions
-        exec_stmt = select(WorkflowExecution).where(WorkflowExecution.workspace_id == workspace_id)
+        exec_stmt = (
+            select(WorkflowExecution)
+            .where(WorkflowExecution.workspace_id == workspace_id)
+            .order_by(desc(WorkflowExecution.created_at))
+        )
         exec_res = await session.execute(exec_stmt)
         executions = list(exec_res.scalars().all())
 
@@ -196,11 +202,16 @@ class DashboardService:
         # ---------------------------------------------------------------------
         # 4. SecureFlow Security Statistics
         # ---------------------------------------------------------------------
-        sec_find_stmt = select(SecureFlowFinding).where(SecureFlowFinding.workspace_id == workspace_id)
-        if repository_id:
-            sec_find_stmt = sec_find_stmt.where(SecureFlowFinding.repository_id == repository_id)
-        sec_find_res = await session.execute(sec_find_stmt)
-        findings = list(sec_find_res.scalars().all())
+        # Operational security findings are scoped to active connected repositories
+        if active_repo_ids:
+            sec_find_stmt = select(SecureFlowFinding).where(
+                SecureFlowFinding.workspace_id == workspace_id,
+                SecureFlowFinding.repository_id.in_(active_repo_ids),
+            )
+            sec_find_res = await session.execute(sec_find_stmt)
+            findings = list(sec_find_res.scalars().all())
+        else:
+            findings = []
 
         open_findings = sum(1 for f in findings if f.status == FindingStatus.OPEN)
         confirmed_findings = sum(1 for f in findings if f.status == FindingStatus.CONFIRMED)
@@ -219,23 +230,32 @@ class DashboardService:
                 sev_key = f.severity.value if hasattr(f.severity, "value") else str(f.severity)
                 severity_counts[sev_key] = severity_counts.get(sev_key, 0) + 1
 
-        # Latest scan info
-        scan_stmt = (
-            select(SecureFlowScan)
-            .where(SecureFlowScan.workspace_id == workspace_id)
-            .order_by(desc(SecureFlowScan.created_at))
-            .limit(1)
+        # Latest scan info (strictly scoped to active connected repos)
+        sf_scans: list[SecureFlowScan] = []
+        total_scans = 0
+        scoped_repo_ids = (
+            [repository_id] if (repository_id and repository_id in active_repo_ids)
+            else ([] if repository_id else active_repo_ids)
         )
-        if repository_id:
-            scan_stmt = scan_stmt.where(SecureFlowScan.repository_id == repository_id)
-        scan_res = await session.execute(scan_stmt)
-        latest_scan = scan_res.scalar_one_or_none()
+        if scoped_repo_ids:
+            scan_stmt = (
+                select(SecureFlowScan)
+                .where(
+                    SecureFlowScan.workspace_id == workspace_id,
+                    SecureFlowScan.repository_id.in_(scoped_repo_ids),
+                )
+                .order_by(desc(SecureFlowScan.created_at))
+            )
+            scan_res = await session.execute(scan_stmt.limit(5))
+            sf_scans = list(scan_res.scalars().all())
 
-        total_scans_stmt = select(func.count(SecureFlowScan.id)).where(SecureFlowScan.workspace_id == workspace_id)
-        if repository_id:
-            total_scans_stmt = total_scans_stmt.where(SecureFlowScan.repository_id == repository_id)
-        total_scans_res = await session.execute(total_scans_stmt)
-        total_scans = total_scans_res.scalar() or 0
+            total_scans_stmt = select(func.count(SecureFlowScan.id)).where(
+                SecureFlowScan.workspace_id == workspace_id,
+                SecureFlowScan.repository_id.in_(scoped_repo_ids),
+            )
+            total_scans_res = await session.execute(total_scans_stmt)
+            total_scans = total_scans_res.scalar() or 0
+        latest_scan = sf_scans[0] if sf_scans else None
 
         security_summary = SecuritySummary(
             open_findings=open_findings + confirmed_findings,
@@ -251,15 +271,20 @@ class DashboardService:
         # ---------------------------------------------------------------------
         # 5. ImpactMind Change Intelligence
         # ---------------------------------------------------------------------
-        impact_stmt = (
-            select(ImpactAssessment)
-            .where(ImpactAssessment.workspace_id == workspace_id)
-            .order_by(desc(ImpactAssessment.created_at))
-        )
-        if repository_id:
-            impact_stmt = impact_stmt.where(ImpactAssessment.repository_id == repository_id)
-        impact_res = await session.execute(impact_stmt)
-        assessments = list(impact_res.scalars().all())
+        # Operational impact assessments are scoped to active connected repositories
+        if active_repo_ids:
+            impact_stmt = (
+                select(ImpactAssessment)
+                .where(
+                    ImpactAssessment.workspace_id == workspace_id,
+                    ImpactAssessment.repository_id.in_(active_repo_ids),
+                )
+                .order_by(desc(ImpactAssessment.created_at))
+            )
+            impact_res = await session.execute(impact_stmt)
+            assessments = list(impact_res.scalars().all())
+        else:
+            assessments = []
 
         latest_assessment = assessments[0] if assessments else None
         impact_summary = ImpactSummary(
@@ -268,19 +293,27 @@ class DashboardService:
             latest_risk_tier=latest_assessment.exposure_tier if latest_assessment else None,
             latest_assessment_at=latest_assessment.completed_at or latest_assessment.created_at if latest_assessment else None,
             latest_changed_files_count=len(latest_assessment.change_summary.get("files", [])) if (latest_assessment and isinstance(latest_assessment.change_summary, dict)) else 0,
-            latest_status=latest_assessment.status if latest_assessment else None,
+            latest_status=latest_assessment.status if latest_assessment else ("no_connected_repositories" if not active_repo_ids else None),
         )
 
         # ---------------------------------------------------------------------
         # 6. Tasks (DevPilot + EngineeringTask)
         # ---------------------------------------------------------------------
-        devpilot_task_stmt = select(DevPilotTask).where(DevPilotTask.workspace_id == workspace_id)
+        devpilot_task_stmt = (
+            select(DevPilotTask)
+            .where(DevPilotTask.workspace_id == workspace_id)
+            .order_by(desc(DevPilotTask.updated_at))
+        )
         if repository_id:
             devpilot_task_stmt = devpilot_task_stmt.where(DevPilotTask.repository_id == repository_id)
         devpilot_task_res = await session.execute(devpilot_task_stmt)
         dp_tasks = list(devpilot_task_res.scalars().all())
 
-        eng_task_stmt = select(EngineeringTask).where(EngineeringTask.workspace_id == workspace_id)
+        eng_task_stmt = (
+            select(EngineeringTask)
+            .where(EngineeringTask.workspace_id == workspace_id)
+            .order_by(desc(EngineeringTask.updated_at), desc(EngineeringTask.created_at))
+        )
         if repository_id:
             eng_task_stmt = eng_task_stmt.where(EngineeringTask.repository_id == repository_id)
         eng_task_res = await session.execute(eng_task_stmt)
@@ -292,7 +325,8 @@ class DashboardService:
         for t in dp_tasks:
             t_status = t.status.value if hasattr(t.status, "value") else str(t.status)
             if t_status in ("PLANNING", "GENERATING", "VALIDATING", "IN_PROGRESS", "ANALYZING", "REVIEWING", "APPLYING"):
-                running_tasks_count += 1
+                if t.repository_id in active_repo_ids:
+                    running_tasks_count += 1
             task_items.append(
                 TaskSummaryItem(
                     id=t.id,
@@ -309,7 +343,8 @@ class DashboardService:
         for et in eng_tasks:
             et_status = et.status.value if hasattr(et.status, "value") else str(et.status)
             if et_status == "IN_PROGRESS":
-                running_tasks_count += 1
+                if not et.repository_id or et.repository_id in active_repo_ids:
+                    running_tasks_count += 1
             task_items.append(
                 TaskSummaryItem(
                     id=et.id,
@@ -328,126 +363,30 @@ class DashboardService:
         recent_task_slice = task_items[:8]
 
         # ---------------------------------------------------------------------
-        # 7. AI Agent Execution Status
+        # 7. AI Agent Execution Status (Reconciled with AgentMeshService)
         # ---------------------------------------------------------------------
-        # DevPilot
-        dp_active = sum(1 for t in dp_tasks if (t.status.value if hasattr(t.status, "value") else str(t.status)) in ("PLANNING", "GENERATING", "VALIDATING", "IN_PROGRESS", "ANALYZING", "REVIEWING", "APPLYING"))
-        dp_completed = sum(1 for t in dp_tasks if (t.status.value if hasattr(t.status, "value") else str(t.status)) == "COMPLETED")
-        dp_failed = sum(1 for t in dp_tasks if (t.status.value if hasattr(t.status, "value") else str(t.status)) == "FAILED")
-        dp_latest = max((t.updated_at for t in dp_tasks), default=None)
-        dp_current = next((t.title for t in dp_tasks if (t.status.value if hasattr(t.status, "value") else str(t.status)) in ("PLANNING", "GENERATING", "VALIDATING", "IN_PROGRESS", "ANALYZING", "REVIEWING", "APPLYING")), None)
+        from app.services.agent_service import AgentMeshService
 
-        devpilot_status = "RUNNING" if dp_active > 0 else ("AVAILABLE" if len(dp_tasks) > 0 else "IDLE")
-
-        # ImpactMind
-        im_active = sum(1 for a in assessments if a.status == "ANALYZING")
-        im_completed = sum(1 for a in assessments if a.status == "COMPLETED")
-        im_failed = sum(1 for a in assessments if a.status == "FAILED")
-        im_latest = max((a.created_at for a in assessments), default=None)
-        impactmind_status = "RUNNING" if im_active > 0 else ("AVAILABLE" if len(assessments) > 0 else "IDLE")
-
-        # TestPilot
-        test_exec_stmt = select(TestPilotExecution).where(TestPilotExecution.workspace_id == workspace_id)
-        if repository_id:
-            test_exec_stmt = test_exec_stmt.where(TestPilotExecution.repository_id == repository_id)
-        test_exec_res = await session.execute(test_exec_stmt)
-        test_execs = list(test_exec_res.scalars().all())
-
-        tp_active = sum(1 for te in test_execs if te.status == TestExecutionStatus.RUNNING)
-        tp_completed = sum(1 for te in test_execs if te.status in (TestExecutionStatus.PASSED, TestExecutionStatus.FAILED))
-        tp_failed = sum(1 for te in test_execs if te.status in (TestExecutionStatus.FAILED, TestExecutionStatus.ERROR))
-        tp_latest = max((te.created_at for te in test_execs), default=None)
-        testpilot_status = "RUNNING" if tp_active > 0 else ("AVAILABLE" if len(test_execs) > 0 else "IDLE")
-
-        # SecureFlow
-        sf_scans_stmt = select(SecureFlowScan).where(SecureFlowScan.workspace_id == workspace_id)
-        if repository_id:
-            sf_scans_stmt = sf_scans_stmt.where(SecureFlowScan.repository_id == repository_id)
-        sf_scans_res = await session.execute(sf_scans_stmt)
-        sf_scans = list(sf_scans_res.scalars().all())
-
-        sf_active = sum(1 for s in sf_scans if s.status == SecureFlowScanStatus.RUNNING)
-        sf_completed = sum(1 for s in sf_scans if s.status == SecureFlowScanStatus.COMPLETED)
-        sf_failed = sum(1 for s in sf_scans if s.status == SecureFlowScanStatus.FAILED)
-        sf_latest = max((s.created_at for s in sf_scans), default=None)
-        secureflow_status = "RUNNING" if sf_active > 0 else ("AVAILABLE" if len(sf_scans) > 0 else "IDLE")
-
-        # FlowForge
-        ff_active = running_execs
-        ff_completed = sum(1 for e in executions if e.status == WorkflowExecutionStatus.COMPLETED)
-        ff_failed = failed_execs
-        ff_latest = max((e.created_at for e in executions), default=None)
-        flowforge_status = "RUNNING" if ff_active > 0 else ("AVAILABLE" if len(executions) > 0 else "IDLE")
-
-        # DevMemory
-        dm_completed = total_mems
-        dm_latest = max((m.updated_at for m in memories), default=None)
-        devmemory_status = "AVAILABLE" if total_mems > 0 else "IDLE"
+        mesh_service = AgentMeshService()
+        mesh_overview = await mesh_service.get_mesh_overview(
+            db=session,
+            workspace_id=workspace_id,
+            repository_id=repository_id,
+        )
 
         agent_summaries = [
             AgentStatusSummary(
-                agent_id="devpilot",
-                name="DevPilot",
-                role="AI Software Engineer",
-                status=devpilot_status,
-                active_executions=dp_active,
-                completed_executions=dp_completed,
-                failed_executions=dp_failed,
-                last_execution_time=dp_latest,
-                current_task=dp_current,
-            ),
-            AgentStatusSummary(
-                agent_id="impactmind",
-                name="ImpactMind",
-                role="Change Blast Radius Analyst",
-                status=impactmind_status,
-                active_executions=im_active,
-                completed_executions=im_completed,
-                failed_executions=im_failed,
-                last_execution_time=im_latest,
-                current_task=f"Analyzed risk: {latest_assessment.exposure_tier}" if latest_assessment else None,
-            ),
-            AgentStatusSummary(
-                agent_id="testpilot",
-                name="TestPilot",
-                role="Autonomous Quality Assurance",
-                status=testpilot_status,
-                active_executions=tp_active,
-                completed_executions=tp_completed,
-                failed_executions=tp_failed,
-                last_execution_time=tp_latest,
-            ),
-            AgentStatusSummary(
-                agent_id="secureflow",
-                name="SecureFlow",
-                role="Application Security Auditor",
-                status=secureflow_status,
-                active_executions=sf_active,
-                completed_executions=sf_completed,
-                failed_executions=sf_failed,
-                last_execution_time=sf_latest,
-            ),
-            AgentStatusSummary(
-                agent_id="flowforge",
-                name="FlowForge",
-                role="Workflow Engine Coordinator",
-                status=flowforge_status,
-                active_executions=ff_active,
-                completed_executions=ff_completed,
-                failed_executions=ff_failed,
-                last_execution_time=ff_latest,
-            ),
-            AgentStatusSummary(
-                agent_id="devmemory",
-                name="DevMemory",
-                role="Engineering Knowledge Graph",
-                status=devmemory_status,
-                active_executions=0,
-                completed_executions=dm_completed,
-                failed_executions=0,
-                last_execution_time=dm_latest,
-                current_task=f"{verified_mems} verified conventions" if verified_mems > 0 else None,
-            ),
+                agent_id=a.id,
+                name=a.name,
+                role=a.role,
+                status=a.status.value if hasattr(a.status, "value") else str(a.status),
+                active_executions=a.active_executions,
+                completed_executions=a.completed_executions,
+                failed_executions=a.failed_executions,
+                last_execution_time=a.last_execution_time,
+                current_task=a.current_task,
+            )
+            for a in mesh_overview.agents
         ]
 
         # ---------------------------------------------------------------------
@@ -505,6 +444,51 @@ class DashboardService:
                     created_at=s.completed_at or s.created_at,
                 )
             )
+
+        # From ImpactMind assessments (scoped to active repos)
+        for a in assessments[:5]:
+            a_status = str(a.status)
+            activities.append(
+                ActivityEventItem(
+                    id=f"im-{a.id}",
+                    event_type="impact_assessment",
+                    title=f"Impact Assessment ({a.exposure_tier})",
+                    description=f"Score: {a.structural_exposure_score:.1f} • Mode: {a.comparison_mode}",
+                    status=a_status.lower(),
+                    agent="ImpactMind",
+                    repository_id=a.repository_id,
+                    repository_name=repo_name_map.get(a.repository_id),
+                    created_at=a.completed_at or a.created_at,
+                )
+            )
+
+        # From TestPilot executions (scoped to active repos)
+        if scoped_repo_ids:
+            tp_stmt = (
+                select(TestPilotExecution)
+                .where(
+                    TestPilotExecution.workspace_id == workspace_id,
+                    TestPilotExecution.repository_id.in_(scoped_repo_ids),
+                )
+                .order_by(desc(TestPilotExecution.created_at))
+                .limit(5)
+            )
+            tp_res = await session.execute(tp_stmt)
+            for te in tp_res.scalars().all():
+                te_status = te.status.value if hasattr(te.status, "value") else str(te.status)
+                activities.append(
+                    ActivityEventItem(
+                        id=f"tp-{te.id}",
+                        event_type="test_execution",
+                        title=f"TestPilot Run ({te_status})",
+                        description=f"Passed: {te.passed_count} • Failed: {te.failed_count} • Skipped: {te.skipped_count}",
+                        status=te_status.lower(),
+                        agent="TestPilot",
+                        repository_id=te.repository_id,
+                        repository_name=repo_name_map.get(te.repository_id),
+                        created_at=te.executed_at or te.created_at,
+                    )
+                )
 
         # From Indexing jobs
         for r in repos:

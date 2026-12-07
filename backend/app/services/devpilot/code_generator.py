@@ -131,8 +131,10 @@ class CodeGenerationEngine:
                 if match_brace:
                     raw_text = match_brace.group(0).strip()
 
-            parsed = json.loads(raw_text)
+            parsed = json.loads(raw_text, strict=False)
             file_actions = parsed.get("files", [])
+            if not file_actions:
+                raise ValueError("LLM response contained no file changes")
         except Exception as e:
             logger.warning(
                 f"Failed to parse LLM code generation JSON: {e}; applying fallback generation."
@@ -143,6 +145,8 @@ class CodeGenerationEngine:
                     existing = base_files.get(target_f, "")
                     is_ts_js = target_f.endswith((".ts", ".tsx", ".js", ".jsx"))
                     is_py = target_f.endswith(".py")
+                    is_html = target_f.endswith((".html", ".htm", ".xml", ".svg"))
+                    is_css = target_f.endswith((".css", ".scss", ".less"))
                     is_c_cpp = target_f.endswith(
                         (".c", ".cpp", ".h", ".hpp", ".cs", ".java", ".go", ".rs")
                     )
@@ -165,6 +169,10 @@ class CodeGenerationEngine:
                             )
                         else:
                             content = f"// Test for {st.title}\n"
+                    elif is_html:
+                        content = existing + f"\n<!-- DevPilot note: {st.title} -->\n"
+                    elif is_css:
+                        content = existing + f"\n/* DevPilot note: {st.title} */\n"
                     else:
                         comment_sym = "//" if (is_ts_js or is_c_cpp) else "#"
                         content = existing + f"\n{comment_sym} Added by DevPilot: {st.title}\n"

@@ -316,6 +316,12 @@ class TestPilotExecution(Base):
     __tablename__ = "testpilot_executions"
 
     __table_args__ = (
+        UniqueConstraint(
+            "id",
+            "repository_id",
+            "workspace_id",
+            name="uq_testpilot_executions_id_repo_workspace",
+        ),
         ForeignKeyConstraint(
             ["repository_id", "workspace_id"],
             ["repositories.id", "repositories.workspace_id"],
@@ -464,7 +470,9 @@ class TestPilotExecution(Base):
     )
     coverage_reports: Mapped[list[TestPilotCoverageReport]] = relationship(
         "TestPilotCoverageReport",
+        foreign_keys="TestPilotCoverageReport.execution_id",
         back_populates="execution",
+        overlaps="execution,workspace,repository",
         lazy="selectin",
     )
 
@@ -550,6 +558,15 @@ class TestPilotCoverageReport(Base):
             name="fk_testpilot_coverage_reports_repo_workspace",
             ondelete="CASCADE",
         ),
+        ForeignKeyConstraint(
+            ["execution_id", "repository_id", "workspace_id"],
+            [
+                "testpilot_executions.id",
+                "testpilot_executions.repository_id",
+                "testpilot_executions.workspace_id",
+            ],
+            name="fk_testpilot_coverage_reports_execution_tenant",
+        ),
         CheckConstraint(
             "line_coverage_pct IS NULL OR (line_coverage_pct >= 0.0 AND line_coverage_pct <= 100.0)",
             name="ck_testpilot_coverage_reports_line_coverage_pct",
@@ -621,6 +638,8 @@ class TestPilotCoverageReport(Base):
     )
     execution: Mapped[TestPilotExecution | None] = relationship(
         "TestPilotExecution",
+        foreign_keys=[execution_id],
         back_populates="coverage_reports",
+        overlaps="coverage_reports,workspace,repository",
         lazy="selectin",
     )

@@ -562,3 +562,138 @@ async def test_safe_empty_scan_deletion_permitted(
 
     reloaded = await test_session.get(SecureFlowScan, scan.id)
     assert reloaded is None
+
+
+@pytest.mark.asyncio
+async def test_orm_loaded_scan_deletion_uses_restrict_not_null_update(
+    test_session: AsyncSession, multi_workspace_setup: dict[str, object]
+) -> None:
+    """Deleting a loaded SecureFlowScan with findings/events delegates to RESTRICT via passive_deletes='all'."""
+    ws_a_id = multi_workspace_setup["ws_a_id"]
+    repo_a_id = multi_workspace_setup["repo_a_id"]
+    assert isinstance(ws_a_id, uuid.UUID)
+    assert isinstance(repo_a_id, uuid.UUID)
+
+    scan = SecureFlowScan(workspace_id=ws_a_id, repository_id=repo_a_id, scan_type="FULL")
+    test_session.add(scan)
+    await test_session.flush()
+
+    finding = SecureFlowFinding(
+        workspace_id=ws_a_id,
+        repository_id=repo_a_id,
+        scan_id=scan.id,
+        scanner="bandit",
+        category="sast",
+        severity=FindingSeverity.HIGH,
+        rule_id="B101",
+        title="Loaded relationship test",
+        description="Test loaded ORM delete",
+        fingerprint=SecureFlowFinding.compute_fingerprint("B101", "a.py", 1, 1, "Loaded relationship test"),
+    )
+    ev = SecureFlowScanEvent(
+        scan_id=scan.id,
+        event_type=ScanEventType.SCAN_STARTED,
+        message="Started",
+    )
+    test_session.add_all([finding, ev])
+    await test_session.commit()
+
+    # Load relationships explicitly
+    await test_session.refresh(scan, ["findings", "events"])
+    assert len(scan.findings) == 1
+    assert len(scan.events) == 1
+
+    with pytest.raises(IntegrityError):
+        await test_session.delete(scan)
+        await test_session.commit()
+    await test_session.rollback()
+
+
+@pytest.mark.asyncio
+async def test_cross_tenant_testpilot_coverage_report_rejected(
+    test_session: AsyncSession, multi_workspace_setup: dict[str, object]
+) -> None:
+    """TestPilotCoverageReport must reject execution_id from a different repository/workspace."""
+    from app.db.models.testpilot import TestPilotCoverageReport
+
+    ws_a_id = multi_workspace_setup["ws_a_id"]
+    repo_a_id = multi_workspace_setup["repo_a_id"]
+    ws_b_id = multi_workspace_setup["ws_b_id"]
+    repo_b_id = multi_workspace_setup["repo_b_id"]
+    assert isinstance(ws_a_id, uuid.UUID)
+    assert isinstance(repo_a_id, uuid.UUID)
+    assert isinstance(ws_b_id, uuid.UUID)
+    assert isinstance(repo_b_id, uuid.UUID)
+
+    exec_a = TestPilotExecution(
+        workspace_id=ws_a_id,
+        repository_id=repo_a_id,
+        command="pytest",
+        status=TestExecutionStatus.PASSED,
+    )
+    test_session.add(exec_a)
+    await test_session.commit()
+
+    cross_cov = TestPilotCoverageReport(
+        workspace_id=ws_b_id,
+        repository_id=repo_b_id,
+        execution_id=exec_a.id,
+    )
+    test_session.add(cross_cov)
+    with pytest.raises(IntegrityError):
+        await test_session.commit()
+    await test_session.rollback()
+
+
+def test_secureflow_findings_repo_workspace_fk_is_restrict() -> None:
+    """Verify fk_secureflow_findings_repo_workspace uses ondelete='RESTRICT' in ORM metadata."""
+    fks = [
+        fk
+        for fk in SecureFlowFinding.__table__.foreign_key_constraints
+        if fk.name == "fk_secureflow_findings_repo_workspace"
+    ]
+    assert len(fks) == 1
+    assert fks[0].ondelete == "RESTRICT"
+
+
+@pytest.mark.asyncio
+async def test_workspace_deletion_with_secureflow_records_rejected(
+    test_session: AsyncSession, multi_workspace_setup: dict[str, object]
+) -> None:
+    """Deleting a workspace that has historical SecureFlow scans/findings must be rejected by RESTRICT."""
+    ws_a_id = multi_workspace_setup["ws_a_id"]
+    repo_a_id = multi_workspace_setup["repo_a_id"]
+    assert isinstance(ws_a_id, uuid.UUID)
+    assert isinstance(repo_a_id, uuid.UUID)
+
+    scan = SecureFlowScan(workspace_id=ws_a_id, repository_id=repo_a_id, scan_type="FULL")
+    test_session.add(scan)
+    await test_session.flush()
+
+    finding = SecureFlowFinding(
+        workspace_id=ws_a_id,
+        repository_id=repo_a_id,
+        scan_id=scan.id,
+        scanner="bandit",
+        category="sast",
+        severity=FindingSeverity.HIGH,
+        rule_id="B101",
+        title="Workspace retention check",
+        description="Must survive workspace delete attempt",
+        fingerprint=SecureFlowFinding.compute_fingerprint("B101", "b.py", 1, 1, "Workspace retention check"),
+    )
+    test_session.add(finding)
+    await test_session.commit()
+    scan_id = scan.id
+    finding_id = finding.id
+
+    with pytest.raises(IntegrityError):
+        await test_session.execute(delete(Workspace).where(Workspace.id == ws_a_id))
+        await test_session.commit()
+    await test_session.rollback()
+
+    # Verify scan and finding remain intact
+    assert await test_session.get(SecureFlowScan, scan_id) is not None
+    assert await test_session.get(SecureFlowFinding, finding_id) is not None
+
+

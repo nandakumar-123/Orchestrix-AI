@@ -155,12 +155,21 @@ class ValidationCoordinator:
             timeout_seconds=timeout_seconds,
         )
 
+        # Pytest exit code 5 means "no tests were collected" (not a test failure)
+        final_status = exec_res.status
+        if (
+            command.startswith("pytest")
+            and exec_res.exit_code == 5
+            and exec_res.failed_count == 0
+        ):
+            final_status = "SKIPPED"
+
         val_run = DevPilotValidationRun(
             task_id=task.id,
             workspace_id=task.workspace_id,
             stage="CONTROLLED_TEST_RUN",
             command=command,
-            status=exec_res.status,
+            status=final_status,
             exit_code=exec_res.exit_code,
             stdout=exec_res.stdout,
             stderr=exec_res.stderr,
@@ -174,10 +183,10 @@ class ValidationCoordinator:
                 task_id=task.id,
                 workspace_id=task.workspace_id,
                 event_type="TEST_EXECUTION_COMPLETED",
-                message=f"Test runner executed with status '{exec_res.status}'. Passed: {exec_res.passed_count}, Failed: {exec_res.failed_count}",
+                message=f"Test runner executed with status '{final_status}'. Passed: {exec_res.passed_count}, Failed: {exec_res.failed_count}",
                 details={
                     "command": command,
-                    "status": exec_res.status,
+                    "status": final_status,
                     "exit_code": exec_res.exit_code,
                     "duration_ms": exec_res.duration_ms,
                 },

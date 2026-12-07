@@ -88,14 +88,19 @@ export default function ImpactPage() {
       setHistory(res.assessments);
       if (res.assessments.length > 0) {
         setAssessment((prev) => {
-          if (!prev) {
+          if (!prev || prev.repository_id !== repoId) {
             if (res.assessments[0].test_executions.length > 0) {
               setActiveExecution(res.assessments[0].test_executions.slice(-1)[0]);
+            } else {
+              setActiveExecution(null);
             }
             return res.assessments[0];
           }
           return prev;
         });
+      } else {
+        setAssessment((prev) => (prev && prev.repository_id !== repoId ? null : prev));
+        setActiveExecution(null);
       }
     } catch {
       // Ignored for clean UI

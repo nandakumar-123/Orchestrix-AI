@@ -47,13 +47,13 @@ const NAVIGATION_GROUPS: NavGroup[] = [
   {
     group: "ENGINEERING",
     items: [
-      { title: "DevPilot (AI Engineer)", href: "/devpilot", icon: Sparkles, badge: "Phase 12" },
+      { title: "DevPilot", href: "/devpilot", icon: Sparkles },
       { title: "Repositories", href: "/repositories", icon: GitBranch },
-      { title: "AI Agents", href: "/agents", icon: Bot, badge: "6 Active" },
+      { title: "AI Agents", href: "/agents", icon: Bot },
       { title: "Tasks & Tickets", href: "/tasks", icon: CheckSquare },
       { title: "Change Intelligence", href: "/impact", icon: Network },
-      { title: "TestPilot (Testing)", href: "/testing", icon: FlaskConical, badge: "Phase 13" },
-      { title: "SecureFlow (Security)", href: "/security", icon: ShieldAlert, badge: "Phase 13" },
+      { title: "TestPilot", href: "/testing", icon: FlaskConical },
+      { title: "SecureFlow", href: "/security", icon: ShieldAlert },
     ],
   },
   {
@@ -66,14 +66,14 @@ const NAVIGATION_GROUPS: NavGroup[] = [
   {
     group: "KNOWLEDGE",
     items: [
-      { title: "Engineering Memory", href: "/memory", icon: BrainCircuit },
+      { title: "DevMemory", href: "/memory", icon: BrainCircuit },
       { title: "Knowledge Graph", href: "/knowledge-graph", icon: Share2 },
     ],
   },
   {
     group: "SYSTEM",
     items: [
-      { title: "Notifications", href: "/notifications", icon: Bell, badge: "2" },
+      { title: "Notifications", href: "/notifications", icon: Bell },
       { title: "Settings", href: "/settings", icon: Settings },
     ],
   },
@@ -236,7 +236,7 @@ export function Sidebar({
               </span>
               <div className="text-[11px] leading-tight text-slate-600">
                 <span className="font-semibold text-slate-800">Mesh Status: </span>
-                <span className="text-emerald-700">All Agents Ready</span>
+                <span className="text-slate-600">Agent Mesh Active</span>
               </div>
             </div>
           </div>

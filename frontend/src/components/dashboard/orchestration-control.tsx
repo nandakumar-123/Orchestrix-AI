@@ -33,8 +33,11 @@ export function OrchestrationControl({
               <CardTitle className="text-sm sm:text-base font-semibold">
                 Orchestration Control
               </CardTitle>
-              <Badge variant="success" dotColor="bg-emerald-500">
-                Orchestrator Online
+              <Badge
+                variant={workflows.active_workflows > 0 ? "success" : "secondary"}
+                dotColor={workflows.active_workflows > 0 ? "bg-emerald-500" : "bg-slate-400"}
+              >
+                {workflows.active_workflows > 0 ? "Orchestrator Active" : "Orchestrator Standby"}
               </Badge>
             </div>
             <CardDescription className="mt-1">

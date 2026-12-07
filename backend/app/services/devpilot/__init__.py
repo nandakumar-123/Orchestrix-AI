@@ -9,6 +9,7 @@ from app.services.devpilot.llm_provider import (
     GeminiProvider,
     LLMCompletionResponse,
     LLMProviderManager,
+    LocalQwenProvider,
     MistralProvider,
     MockDeterministicProvider,
 )
@@ -35,6 +36,7 @@ __all__ = [
     "BaseLLMProvider",
     "GeminiProvider",
     "MistralProvider",
+    "LocalQwenProvider",
     "MockDeterministicProvider",
     "LLMProviderManager",
     "LLMCompletionResponse",

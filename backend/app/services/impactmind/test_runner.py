@@ -10,6 +10,7 @@ import shlex
 import shutil
 import signal
 import subprocess
+import sys
 import time
 from dataclasses import dataclass
 from typing import Any
@@ -411,6 +412,14 @@ class ControlledTestRunner:
                 )
             ):
                 isolated_env.pop(k, None)
+
+        # Prepend the current Python virtualenv bin/scripts directory to PATH so approved
+        # runners (e.g. pytest) can be resolved deterministically across Windows and POSIX.
+        venv_bin = os.path.dirname(sys.executable)
+        current_path = isolated_env.get("PATH", "")
+        if venv_bin and venv_bin not in current_path:
+            isolated_env["PATH"] = f"{venv_bin}{os.pathsep}{current_path}"
+
         return isolated_env
 
     @classmethod
@@ -565,6 +574,11 @@ class ControlledTestRunner:
         safe_working_dir = self.validate_working_directory(working_dir)
         isolated_env = self.build_isolated_environment()
 
+        # Resolve executable binary path using the sanitized environment's PATH
+        resolved_bin = shutil.which(cmd_args[0], path=isolated_env.get("PATH"))
+        if resolved_bin:
+            cmd_args[0] = resolved_bin
+
         # If running npm test or npm run test, validate package.json test script
         if any(command.strip().startswith(npm_cmd) for npm_cmd in ("npm test", "npm run test")):
             self.validate_npm_script(safe_working_dir, "test")
@@ -598,24 +612,50 @@ class ControlledTestRunner:
             else:
                 extra_kwargs["start_new_session"] = True
 
-            proc = await asyncio.create_subprocess_exec(
-                *cmd_args,
-                cwd=safe_working_dir,
-                env=isolated_env,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                **extra_kwargs,
-            )
+            try:
+                proc = await asyncio.create_subprocess_exec(
+                    *cmd_args,
+                    cwd=safe_working_dir,
+                    env=isolated_env,
+                    stdin=asyncio.subprocess.DEVNULL,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    **extra_kwargs,
+                )
 
-            # Assign to Windows Job Object immediately
-            if os.name == "nt" and h_job and proc.pid:
-                _assign_process_to_job(h_job, proc.pid)
+                # Assign to Windows Job Object immediately
+                if os.name == "nt" and h_job and proc.pid:
+                    _assign_process_to_job(h_job, proc.pid)
 
-            stdout_bytes, stderr_bytes = await asyncio.wait_for(
-                proc.communicate(),
-                timeout=timeout_seconds,
-            )
-            exit_code = proc.returncode
+                stdout_bytes, stderr_bytes = await asyncio.wait_for(
+                    proc.communicate(),
+                    timeout=timeout_seconds,
+                )
+                exit_code = proc.returncode
+            except NotImplementedError:
+                # Windows SelectorEventLoop (e.g. uvicorn --reload) does not support
+                # asyncio.create_subprocess_exec; run subprocess.Popen in a worker thread.
+                def _run_sync() -> tuple[bytes, bytes, int]:
+                    sync_proc = subprocess.Popen(
+                        cmd_args,
+                        cwd=safe_working_dir,
+                        env=isolated_env,
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        **extra_kwargs,
+                    )
+                    if os.name == "nt" and h_job and sync_proc.pid:
+                        _assign_process_to_job(h_job, sync_proc.pid)
+                    try:
+                        out, err = sync_proc.communicate(timeout=timeout_seconds)
+                    except subprocess.TimeoutExpired as exc:
+                        sync_proc.kill()
+                        sync_proc.communicate()
+                        raise TimeoutError() from exc
+                    return out, err, sync_proc.returncode
+
+                stdout_bytes, stderr_bytes, exit_code = await asyncio.to_thread(_run_sync)
 
             stdout_text = self.redact_secrets(
                 stdout_bytes[: self.MAX_OUTPUT_BYTES].decode("utf-8", errors="replace")

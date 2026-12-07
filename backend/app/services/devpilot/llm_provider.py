@@ -1,11 +1,17 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import os
 import re
+import shutil
+import subprocess
+import tempfile
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -245,6 +251,129 @@ class MistralProvider(BaseLLMProvider):
             )
 
 
+class LocalQwenProvider(BaseLLMProvider):
+    """
+    Local GGUF inference provider powered by Qwen2.5-Coder-0.5B-Instruct via llama.cpp.
+    Used automatically whenever cloud API keys are missing, rate-limited, or failing.
+    """
+
+    def __init__(
+        self,
+        model_path: str | None = None,
+        bin_path: str | None = None,
+    ) -> None:
+        self.model_path = (model_path or settings.LOCAL_LLM_MODEL_PATH or "").strip()
+        self.bin_path = (bin_path or settings.LOCAL_LLM_BIN_PATH or "").strip()
+        self._model = "qwen2.5-coder-0.5b-instruct-q4_k_m"
+
+    @property
+    def provider_name(self) -> str:
+        return "local_qwen"
+
+    @property
+    def default_model(self) -> str:
+        return self._model
+
+    def _resolve_binary(self) -> str | None:
+        if self.bin_path and Path(self.bin_path).is_file():
+            return self.bin_path
+        return shutil.which("llama-completion") or shutil.which("llama-cli")
+
+    def is_available(self) -> bool:
+        if not settings.LOCAL_LLM_ENABLED or not self.model_path:
+            return False
+        if not Path(self.model_path).is_file():
+            return False
+        return self._resolve_binary() is not None
+
+    async def generate_completion(
+        self,
+        prompt: str,
+        system_instruction: str | None = None,
+        model: str | None = None,
+        temperature: float = 0.2,
+        max_tokens: int = 4096,
+        timeout_seconds: float = 45.0,
+    ) -> LLMCompletionResponse:
+        binary = self._resolve_binary()
+        if not self.is_available() or not binary:
+            raise RuntimeError("Local Qwen GGUF model or llama.cpp binary is not available.")
+
+        start_time = time.monotonic()
+        sys_msg = system_instruction or "You are Qwen2.5-Coder, an expert software engineering assistant."
+        chatml_prompt = (
+            f"<|im_start|>system\n{sys_msg}<|im_end|>\n"
+            f"<|im_start|>user\n{prompt}<|im_end|>\n"
+            f"<|im_start|>assistant\n"
+        )
+        capped_tokens = min(max_tokens, 2048)
+        n_threads = max(2, (os.cpu_count() or 4) // 2)
+        effective_timeout = max(timeout_seconds, 60.0)
+
+        def _infer() -> str:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                suffix=".txt",
+                delete=False,
+            ) as tmp:
+                tmp.write(chatml_prompt)
+                prompt_file = tmp.name
+
+            try:
+                cmd = [
+                    binary,
+                    "-m",
+                    self.model_path,
+                    "-f",
+                    prompt_file,
+                    "-n",
+                    str(capped_tokens),
+                    "-c",
+                    str(settings.LOCAL_LLM_CONTEXT_LENGTH),
+                    "-t",
+                    str(n_threads),
+                    "--temp",
+                    str(temperature),
+                    "--no-display-prompt",
+                    "-no-cnv",
+                ]
+                proc = subprocess.run(
+                    cmd,
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=effective_timeout,
+                )
+                if proc.returncode != 0:
+                    raise RuntimeError(
+                        f"llama.cpp exited with code {proc.returncode}: {proc.stderr[:300]}"
+                    )
+                output = proc.stdout or ""
+                for marker in ("[end of text]", "<|im_end|>"):
+                    output = output.replace(marker, "")
+                return output.strip()
+            finally:
+                try:
+                    os.remove(prompt_file)
+                except OSError:
+                    pass
+
+        text = await asyncio.to_thread(_infer)
+        duration_ms = int((time.monotonic() - start_time) * 1000)
+
+        return LLMCompletionResponse(
+            content=text,
+            provider_name=self.provider_name,
+            model_name=model or self._model,
+            prompt_tokens=len(chatml_prompt) // 4,
+            completion_tokens=len(text) // 4,
+            duration_ms=duration_ms,
+        )
+
+
 class MockDeterministicProvider(BaseLLMProvider):
     """
     Deterministic provider for automated testing and offline development.
@@ -277,8 +406,59 @@ class MockDeterministicProvider(BaseLLMProvider):
         start_time = time.monotonic()
         lower_prompt = prompt.lower()
 
-        # 1. Engineering Planning request
-        if "plan" in lower_prompt or "steps" in lower_prompt:
+        lower_sys = (system_instruction or "").lower()
+
+        # 1. Code Generation request (check before plan/bug since codegen prompts mention approved plan)
+        if (
+            "code generator" in lower_sys
+            or "generate the exact file changes" in lower_prompt
+            or '"files"' in lower_prompt
+        ):
+            mock_code = {
+                "files": [
+                    {
+                        "file_path": "src/service.py",
+                        "change_type": "MODIFY",
+                        "content": "# Updated service implementation\ndef process_request(data):\n    if not data:\n        raise ValueError('Data cannot be empty')\n    return {'status': 'processed', 'data': data}\n",
+                    },
+                    {
+                        "file_path": "tests/test_service.py",
+                        "change_type": "CREATE",
+                        "content": "import pytest\nfrom src.service import process_request\n\ndef test_process_request():\n    res = process_request({'key': 'val'})\n    assert res['status'] == 'processed'\n",
+                    },
+                ]
+            }
+            content = json.dumps(mock_code, indent=2)
+
+        # 2. Code Review request
+        elif "reviewer" in lower_sys or '"findings"' in lower_prompt:
+            mock_review = {
+                "findings": [
+                    {
+                        "file_path": "src/service.py",
+                        "line_start": 10,
+                        "line_end": 15,
+                        "severity": "LOW",
+                        "category": "INPUT_VALIDATION",
+                        "description": "Ensure incoming payload is strictly validated before processing.",
+                        "evidence": "def process_request(data): # unvalidated data access",
+                        "suggested_correction": "Add Pydantic schema validation or type checks.",
+                    }
+                ]
+            }
+            content = json.dumps(mock_review, indent=2)
+
+        # 3. Bug Diagnosis request
+        elif "diagnos" in lower_sys or "diagnos" in lower_prompt or "bug" in lower_prompt:
+            mock_diagnosis = {
+                "root_cause": "Null check omission or improper error propagation in service layer.",
+                "affected_files": ["src/service.py"],
+                "suggested_fix": "Add boundary validation and guard clauses before accessing properties.",
+            }
+            content = json.dumps(mock_diagnosis, indent=2)
+
+        # 4. Engineering Planning request
+        elif "plan" in lower_prompt or "steps" in lower_prompt:
             mock_plan = {
                 "summary": "Implement requested engineering changes adhering to project conventions.",
                 "task_understanding": "User requested an architectural change or enhancement.",
@@ -309,50 +489,8 @@ class MockDeterministicProvider(BaseLLMProvider):
             }
             content = json.dumps(mock_plan, indent=2)
 
-        # 2. Code Review request
-        elif "review" in lower_prompt or "findings" in lower_prompt:
-            mock_review = {
-                "findings": [
-                    {
-                        "file_path": "src/service.py",
-                        "line_start": 10,
-                        "line_end": 15,
-                        "severity": "LOW",
-                        "category": "INPUT_VALIDATION",
-                        "description": "Ensure incoming payload is strictly validated before processing.",
-                        "evidence": "def process_request(data): # unvalidated data access",
-                        "suggested_correction": "Add Pydantic schema validation or type checks.",
-                    }
-                ]
-            }
-            content = json.dumps(mock_review, indent=2)
-
-        # 3. Bug Diagnosis request
-        elif "diagnos" in lower_prompt or "bug" in lower_prompt or "error" in lower_prompt:
-            mock_diagnosis = {
-                "root_cause": "Null check omission or improper error propagation in service layer.",
-                "affected_files": ["src/service.py"],
-                "suggested_fix": "Add boundary validation and guard clauses before accessing properties.",
-            }
-            content = json.dumps(mock_diagnosis, indent=2)
-
-        # 4. Code Generation request
         else:
-            mock_code = {
-                "files": [
-                    {
-                        "file_path": "src/service.py",
-                        "change_type": "MODIFY",
-                        "content": "# Updated service implementation\ndef process_request(data):\n    if not data:\n        raise ValueError('Data cannot be empty')\n    return {'status': 'processed', 'data': data}\n",
-                    },
-                    {
-                        "file_path": "tests/test_service.py",
-                        "change_type": "CREATE",
-                        "content": "import pytest\nfrom src.service import process_request\n\ndef test_process_request():\n    res = process_request({'key': 'val'})\n    assert res['status'] == 'processed'\n",
-                    },
-                ]
-            }
-            content = json.dumps(mock_code, indent=2)
+            content = json.dumps({"files": []}, indent=2)
 
         duration_ms = int((time.monotonic() - start_time) * 1000)
         return LLMCompletionResponse(
@@ -383,6 +521,7 @@ class LLMProviderManager:
         self.providers: dict[str, BaseLLMProvider] = {
             "gemini": GeminiProvider(),
             "mistral": MistralProvider(),
+            "local_qwen": LocalQwenProvider(),
             "mock": MockDeterministicProvider(),
         }
 
@@ -406,6 +545,10 @@ class LLMProviderManager:
         # Try Mistral second
         if self.providers["mistral"].is_available():
             return self.providers["mistral"]
+
+        # Try local Qwen2.5-Coder GGUF third
+        if self.providers["local_qwen"].is_available():
+            return self.providers["local_qwen"]
 
         # Fallback to mock provider
         return self.providers["mock"]
